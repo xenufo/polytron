@@ -22,81 +22,103 @@ typedef struct {
     float shape;
 
     // These fields are "private" and should be simply zero initialized and left alone
-    bool initialized;       // indicates whether the generator was already initialized
+    int initialized;       // indicates whether the generator was already initialized
     unsigned int seedp;     // the current state of rand_r
     Sint16 current;         // the current value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
-    Sint16 previous;
+    Sint16 *prev_sample;
+    Sint16 *curr_sample;
+    Sint16 *next_sample;
     Sint16 target;          // the target value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
     float a;                // interpolator beween `current` and `target`
 } Gen;
 
-static inline float clampf(float v, float lo, float hi)
-{
+static inline float clampf(float v, float lo, float hi) {
     if (v < lo) v = lo;
     if (v > hi) v = hi;
     return v;
 }
 
-static inline float lerpf(float a, float b, float t)
-{
+static inline float lerpf(float a, float b, float t) {
     return (b - a) * t + a;
 }
 
-static inline float ilerpf(float a, float b, float v)
-{
+static inline float ilerpf(float a, float b, float v) {
     return (v - a) / (b - a);
 }
 
 void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
-    Sint16 *b = malloc( stream_len * sizeof( Sint16 ) );
-
-    for (size_t i = 0; i < stream_len; i++) {
-        *( b + i ) = *( stream + i );
+    Sint16 *b = malloc(stream_len * (sizeof *stream) * 3);
+    for (size_t i = 0;            i < stream_len;   i++) {
+        b[i] = gen->prev_sample[i];
+    }
+    for (size_t i = stream_len;   i < stream_len*2; i++) {
+        b[i] = gen->curr_sample[i];
+    }
+    for (size_t i = stream_len*2; i < stream_len*3; i++) {
+        b[i] = gen->next_sample[i];
     }
 
     float sum = 0;
-    int K = gen->filter;
-    if (K == 0) {
-        return;
+    size_t K = gen->filter;
+    if (K) {
+        // Initial sum of K elements.
+        for (size_t i = 0; i < K; i++) {
+            sum += b[i];
+            b[i] = sum / K;
+        }
+        // Compute MA from index K
+        for (size_t i = K; i < stream_len*3; i++) {
+            sum -= b[i - K];
+            sum += b[i];
+            b[i] = sum / K;
+        }
     }
-
-    // Initial sum of K elements.
-    for (int i = 0; i < K; i++) {
-        sum += b[i];
-        stream[i] = sum / K;
-        // printf("%d\n", abs(stream[i] - b[i]));
-    }
-
-    // Compute MA from index K
-    for (size_t i = K; i < stream_len; i++) {
-        sum -= b[i - K];
-        sum += b[i];
-        stream[i] = sum / K;
-        // printf("%d\n", abs(stream[i] - b[i]));
-    }
+    for (size_t i = 0; i < stream_len; i++)
+        stream[i] = b[i + stream_len];
 }
 
-static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len)
-{
+static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     int r = gen->period;
     for (size_t i=0; i < stream_len; i++) {
         // saw wave
         Sint16 a = 1000 * gen->volume * (1 - (gen->current % r) / gen->period);
         // square wave
         Sint16 b = 1000 * gen->volume * ((1 - (gen->current % r) / gen->period) > 0.5);
-        stream[i] = lerpf(a, b, gen->shape);
+        sample[i] = lerpf(a, b, gen->shape);
         gen->current++;
         if (gen->current > gen->period) {
             gen->current = 0;
         }
     }
+}
+
+static void print_sample(Sint16 *sample, size_t stream_len) {
+    for (size_t i = 0; i < stream_len; i++)
+        printf("%d ", sample[i]);
+    printf("\n");
+}
+
+static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
+    if (!gen->initialized) {
+        gen->prev_sample = malloc(stream_len * (sizeof *stream));
+        gen->curr_sample = malloc(stream_len * (sizeof *stream));
+        gen->next_sample = malloc(stream_len * (sizeof *stream));
+        get_sample(gen, gen->curr_sample, stream_len);
+        gen->initialized = 1;
+    }
+    get_sample(gen, gen->next_sample, stream_len);
     filter(gen, (Sint16*) stream, stream_len);
+    for (size_t i = 0; i < stream_len; i++) {
+        gen->prev_sample[i] = gen->curr_sample[i];
+        gen->curr_sample[i] = gen->next_sample[i];
+    }
+    // print_sample(stream, stream_len);
 }
 
 static void saw_wave_callback(void *userdata, Uint8 *stream, int len)
 {
     assert(len % 2 == 0);
-    saw_wave(userdata, (Sint16*) stream, len / 2);
+    saw_wave(userdata, (Sint16*)stream, len / 2);
 }
 
 #define HEXCOLOR(code) \
@@ -184,8 +206,7 @@ typedef enum {
 
 #define WAVE_PREVIEW_SAMPLES 100
 
-int main(void)
-{
+int main(void) {
     if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO) < 0) {
         fprintf(stderr, "ERROR: could not initialize SDL: %s\n", SDL_GetError());
         exit(1);
@@ -214,7 +235,6 @@ int main(void)
         .freq = FREQ,
         .format = AUDIO_S16LSB,
         .channels = 1,
-        // .callback = white_noise_callback,
         .callback = saw_wave_callback,
         .userdata = &gen,
     };
