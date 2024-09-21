@@ -11,14 +11,29 @@
 double freq_to_period(double f) {
     return FREQ / f;
 }
+double note_and_octave_to_freq(double base_freq, int octave) {
+    if (octave > 0)
+        return base_freq * octave;
+    double freq = base_freq;
+    for (int i = 0; i < -octave; i++) {
+        freq /= 2;
+    }
+    return freq;
+}
 
-// The state of the white noise generator
+const double NOTES[18] = {
+    261.63, 277.18, 293.66, 311.13, 329.63, 349.23, 369.99, 392, 415.3, 
+    440, 466.16, 493.88, 523.25, 554.37, 587.33, 622.25, 659.26, 698.46,
+};
+
 typedef struct {
     // These are "public" user customizable fields.
     // TODOOO: period should be probably in hertz
     double period;           // the duration of the period (in samples)
     double volume;           // the volume of the samples (between 0.0 and 1.0)
     double filter;
+    int octave;
+    int note;
     double shape;
 
     // These fields are "private" and should be simply zero initialized and left alone
@@ -46,39 +61,6 @@ static inline double ilerpf(double a, double b, double v) {
     return (v - a) / (b - a);
 }
 
-// void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
-    // size_t K = gen->filter;
-    // if (!K) {
-        // for (size_t i = 0; i < stream_len; i++) {
-            // stream[i] = gen->curr_sample[i];
-        // }
-        // return;
-    // }
-// 
-    // Sint16 *b = malloc((stream_len+K-1) * (sizeof *stream));
-    // Sint16 *avg = malloc((stream_len+K-1) * (sizeof *stream));
-    // for (size_t i = 0; i < K-1; i++) {
-        // b[i] = gen->prev_sample[stream_len-i];
-    // }
-    // for (size_t i = K-1; i < stream_len+K-1; i++) {
-        // b[i] = gen->curr_sample[i-(K-1)];
-    // }
-// 
-    // // Initial sum of K elements.
-    // for (size_t i = 0; i < K; i++) {
-        // gen->sum += b[i];
-        // avg[i] = gen->sum / K;
-    // }
-    // // Compute MA from index K
-    // for (size_t i = K; i < stream_len*3; i++) {
-        // gen->sum -= b[i - K];
-        // gen->sum += b[i];
-        // avg[i] = gen->sum / K;
-    // }
-    // for (size_t i = 0; i < stream_len; i++) {
-        // stream[i] = avg[i+K-1];
-    // }
-// }
 void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
     size_t K = gen->filter;
     if (!K) {
@@ -170,6 +152,10 @@ static void saw_wave_callback(void *userdata, Uint8 *stream, int len)
 {
     assert(len % 2 == 0);
     saw_wave(userdata, (Sint16*)stream, len / 2);
+}
+
+void play_note(Gen *gen) {
+    gen->period = freq_to_period(note_and_octave_to_freq(NOTES[gen->note], gen->octave));
 }
 
 #define HEXCOLOR(code) \
@@ -302,10 +288,75 @@ int main(void) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             switch(event.type) {
-            case SDL_QUIT: {
-                quit = true;
-            }
-            break;
+                case SDL_KEYDOWN:
+                    switch(event.key.keysym.sym) {
+                        case SDLK_z:
+                            gen.octave = gen.octave - 1;
+                            break;
+                        case SDLK_x:
+                            gen.octave = gen.octave + 1;
+                            break;
+                        case SDLK_a:
+                            gen.note = 0;
+                            break;
+                        case SDLK_w:
+                            gen.note = 1;
+                            break;
+                        case SDLK_s:
+                            gen.note = 2;
+                            break;
+                        case SDLK_e:
+                            gen.note = 3;
+                            break;
+                        case SDLK_d:
+                            gen.note = 4;
+                            break;
+                        case SDLK_f:
+                            gen.note = 5;
+                            break;
+                        case SDLK_t:
+                            gen.note = 6;
+                            break;
+                        case SDLK_g:
+                            gen.note = 7;
+                            break;
+                        case SDLK_y:
+                            gen.note = 8;
+                            break;
+                        case SDLK_h:
+                            gen.note = 9;
+                            break;
+                        case SDLK_u:
+                            gen.note = 10;
+                            break;
+                        case SDLK_j:
+                            gen.note = 11;
+                            break;
+                        case SDLK_k:
+                            gen.note = 12;
+                            break;
+                        case SDLK_o:
+                            gen.note = 13;
+                            break;
+                        case SDLK_l:
+                            gen.note = 14;
+                            break;
+                        case SDLK_p:
+                            gen.note = 15;
+                            break;
+                        case SDLK_SEMICOLON:
+                            gen.note = 16;
+                            break;
+                        case SDLK_QUOTE:
+                            gen.note = 17;
+                            break;
+                    }
+                    play_note(&gen);
+                    break;
+                case SDL_QUIT:
+                    quit = true;
+                    break;
+
             }
         }
 
