@@ -8,7 +8,7 @@
 
 #define FREQ 32000
 
-float freq_to_period(float f) {
+double freq_to_period(double f) {
     return FREQ / f;
 }
 
@@ -16,10 +16,10 @@ float freq_to_period(float f) {
 typedef struct {
     // These are "public" user customizable fields.
     // TODOOO: period should be probably in hertz
-    float period;           // the duration of the period (in samples)
-    float volume;           // the volume of the samples (between 0.0 and 1.0)
-    float filter;
-    float shape;
+    double period;           // the duration of the period (in samples)
+    double volume;           // the volume of the samples (between 0.0 and 1.0)
+    double filter;
+    double shape;
 
     // These fields are "private" and should be simply zero initialized and left alone
     int initialized;       // indicates whether the generator was already initialized
@@ -27,63 +27,114 @@ typedef struct {
     Sint16 current;         // the current value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
     Sint16 *prev_sample;
     Sint16 *curr_sample;
-    Sint16 *next_sample;
+    Sint16 sum;
     Sint16 target;          // the target value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
-    float a;                // interpolator beween `current` and `target`
+    double a;                // interpolator beween `current` and `target`
 } Gen;
 
-static inline float clampf(float v, float lo, float hi) {
+static inline double clampf(double v, double lo, double hi) {
     if (v < lo) v = lo;
     if (v > hi) v = hi;
     return v;
 }
 
-static inline float lerpf(float a, float b, float t) {
+static inline double lerpf(double a, double b, double t) {
     return (b - a) * t + a;
 }
 
-static inline float ilerpf(float a, float b, float v) {
+static inline double ilerpf(double a, double b, double v) {
     return (v - a) / (b - a);
 }
 
+// void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
+    // size_t K = gen->filter;
+    // if (!K) {
+        // for (size_t i = 0; i < stream_len; i++) {
+            // stream[i] = gen->curr_sample[i];
+        // }
+        // return;
+    // }
+// 
+    // Sint16 *b = malloc((stream_len+K-1) * (sizeof *stream));
+    // Sint16 *avg = malloc((stream_len+K-1) * (sizeof *stream));
+    // for (size_t i = 0; i < K-1; i++) {
+        // b[i] = gen->prev_sample[stream_len-i];
+    // }
+    // for (size_t i = K-1; i < stream_len+K-1; i++) {
+        // b[i] = gen->curr_sample[i-(K-1)];
+    // }
+// 
+    // // Initial sum of K elements.
+    // for (size_t i = 0; i < K; i++) {
+        // gen->sum += b[i];
+        // avg[i] = gen->sum / K;
+    // }
+    // // Compute MA from index K
+    // for (size_t i = K; i < stream_len*3; i++) {
+        // gen->sum -= b[i - K];
+        // gen->sum += b[i];
+        // avg[i] = gen->sum / K;
+    // }
+    // for (size_t i = 0; i < stream_len; i++) {
+        // stream[i] = avg[i+K-1];
+    // }
+// }
 void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
-    Sint16 *b = malloc(stream_len * (sizeof *stream) * 3);
-    for (size_t i = 0;            i < stream_len;   i++) {
-        b[i] = gen->prev_sample[i];
-    }
-    for (size_t i = stream_len;   i < stream_len*2; i++) {
-        b[i] = gen->curr_sample[i];
-    }
-    for (size_t i = stream_len*2; i < stream_len*3; i++) {
-        b[i] = gen->next_sample[i];
+    size_t K = gen->filter;
+    if (!K) {
+        for (size_t i = 0; i < stream_len; i++) {
+            stream[i] = gen->curr_sample[i] * gen->volume;
+        }
+        return;
     }
 
-    float sum = 0;
-    size_t K = gen->filter;
-    if (K) {
-        // Initial sum of K elements.
-        for (size_t i = 0; i < K; i++) {
-            sum += b[i];
-            b[i] = sum / K;
-        }
-        // Compute MA from index K
-        for (size_t i = K; i < stream_len*3; i++) {
-            sum -= b[i - K];
-            sum += b[i];
-            b[i] = sum / K;
-        }
+    Sint16 *b = malloc((stream_len + K - 1) * sizeof(*stream));  // Buffer to hold raw data
+    Sint16 *avg = malloc(stream_len * sizeof(*stream));          // Buffer to hold filtered data
+    
+    // Copy last K-1 samples from prev_sample into b
+    for (size_t i = 0; i < K-1; i++) {
+        b[i] = gen->prev_sample[stream_len - (K-1) + i];
     }
-    for (size_t i = 0; i < stream_len; i++)
-        stream[i] = b[i + stream_len];
+
+    // Copy current samples into b after the previous samples
+    for (size_t i = K-1; i < stream_len + K - 1; i++) {
+        b[i] = gen->curr_sample[i - (K-1)];
+    }
+
+    // Compute initial sum of the first K elements
+    Sint16 sum = 0;
+    for (size_t i = 0; i < K; i++) {
+        sum += b[i];
+    }
+    
+    // Calculate the first average and populate avg
+    avg[0] = sum / K;
+
+    // Compute the moving average for the remaining elements
+    for (size_t i = 1; i < stream_len; i++) {
+        sum -= b[i - 1];         // Remove the oldest sample
+        sum += b[i + K - 1];     // Add the new sample
+        avg[i] = sum / K;        // Calculate the moving average
+    }
+
+    // Copy the filtered result into the output stream
+    for (size_t i = 0; i < stream_len; i++) {
+        stream[i] = avg[i] * gen->volume;
+    }
+
+    // Free allocated memory
+    free(b);
+    free(avg);
 }
+
 
 static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     int r = gen->period;
     for (size_t i=0; i < stream_len; i++) {
         // saw wave
-        Sint16 a = 1000 * gen->volume * (1 - (gen->current % r) / gen->period);
+        Sint16 a = 200 * (1 - (gen->current % r) / gen->period);
         // square wave
-        Sint16 b = 1000 * gen->volume * ((1 - (gen->current % r) / gen->period) > 0.5);
+        Sint16 b = 200 * ((1 - (gen->current % r) / gen->period) > 0.5);
         sample[i] = lerpf(a, b, gen->shape);
         gen->current++;
         if (gen->current > gen->period) {
@@ -101,16 +152,16 @@ static void print_sample(Sint16 *sample, size_t stream_len) {
 static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
     if (!gen->initialized) {
         gen->prev_sample = malloc(stream_len * (sizeof *stream));
+        for (size_t i = 0; i < stream_len; i++) {
+            gen->prev_sample[i] = 0;
+        }
         gen->curr_sample = malloc(stream_len * (sizeof *stream));
-        gen->next_sample = malloc(stream_len * (sizeof *stream));
-        get_sample(gen, gen->curr_sample, stream_len);
         gen->initialized = 1;
     }
-    get_sample(gen, gen->next_sample, stream_len);
+    get_sample(gen, gen->curr_sample, stream_len);
     filter(gen, (Sint16*) stream, stream_len);
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
-        gen->curr_sample[i] = gen->next_sample[i];
     }
     // print_sample(stream, stream_len);
 }
@@ -137,8 +188,8 @@ static int active_id = -1;
 #define SLIDER_GRIP_COLOR 0xFF7700FF
 
 static void slider(SDL_Renderer *renderer, int id,
-                   float pos_x, float pos_y, float len,
-                   float *value, float min, float max)
+                   double pos_x, double pos_y, double len,
+                   double *value, double min, double max)
 {
     // TODO: display the current value of the slider
 
@@ -157,7 +208,7 @@ static void slider(SDL_Renderer *renderer, int id,
     // Grip
     {
         assert(min <= max);
-        float grip_value = ilerpf(min, max, *value) * len;
+        double grip_value = ilerpf(min, max, *value) * len;
 
         // TODO: the grip should go outside of the slider body
 
@@ -171,7 +222,7 @@ static void slider(SDL_Renderer *renderer, int id,
         SDL_RenderFillRect(renderer, &rect);
 
         int x, y;
-        Uint32 buttons = SDL_GetMouseState(&x, &y);
+        Sint16 buttons = SDL_GetMouseState(&x, &y);
 
         // TODO: the grip should maintain the initial offset between its position and mouse_x
 
@@ -185,9 +236,9 @@ static void slider(SDL_Renderer *renderer, int id,
                 if ((buttons & SDL_BUTTON_LMASK) == 0) {
                     active_id = -1;
                 } else {
-                    float grip_min = pos_x - SLIDER_GRIP_SIZE;
-                    float grip_max = grip_min + len;
-                    float xf = clampf(x - SLIDER_GRIP_SIZE, grip_min, grip_max);
+                    double grip_min = pos_x - SLIDER_GRIP_SIZE;
+                    double grip_max = grip_min + len;
+                    double xf = clampf(x - SLIDER_GRIP_SIZE, grip_min, grip_max);
                     xf = ilerpf(grip_min, grip_max, xf);
                     xf = lerpf(min, max, xf);
                     *value = xf;
@@ -226,7 +277,7 @@ int main(void) {
 
     Gen gen = {
         .period = 400.0f,
-        .volume = 0.5f,
+        .volume = 10.0f,
         .filter = 0.0f,
         .shape = 0.0f,
     };
@@ -264,7 +315,7 @@ int main(void) {
         // TODOO: automatic layouting of the widgets based on the window size
 
         slider(renderer, SLIDER_FREQ, 100.0f, 100.0f, 500.0f, &gen.period, 10.0f, 1000.0f);
-        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 0.0f, 1.0f);
+        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 30.0f);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 100.0f);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f);
 
