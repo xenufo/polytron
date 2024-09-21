@@ -7,6 +7,7 @@
 #include <SDL.h>
 
 #define FREQ 32000
+#define TARGET_FPS 120
 
 double freq_to_period(double f) {
     return FREQ / f;
@@ -283,6 +284,8 @@ int main(void) {
 
     SDL_PauseAudio(0);
 
+    Uint32 start_time = SDL_GetTicks();
+
     bool quit = false;
     while (!quit) {
         SDL_Event event;
@@ -371,6 +374,12 @@ int main(void) {
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f);
 
         SDL_RenderPresent(renderer);
+        while (1) {
+            if (SDL_GetTicks() - start_time >= 1000/TARGET_FPS) {
+                start_time = SDL_GetTicks();
+                break;
+            }
+        }
     }
 
     SDL_Quit();
