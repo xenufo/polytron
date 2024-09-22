@@ -113,15 +113,12 @@ typedef enum {
 
 typedef struct {
     EnvelopeState state;
-    float attack_time;
-    float decay_time;
-    float sustain_level;
-    float release_time;
-    float amplitude;    // Current envelope value
+    double attack_time;
+    double decay_time;
+    double sustain_level;
+    double release_time;
+    double amplitude;    // Current envelope value
     size_t position;    // Current position in the envelope
-    size_t attack_samples;
-    size_t decay_samples;
-    size_t release_samples;
 } Envelope;
 
 void init_envelope(Envelope *env, float attack, float decay, float sustain, float release) {
@@ -132,28 +129,68 @@ void init_envelope(Envelope *env, float attack, float decay, float sustain, floa
     env->state = IDLE;
     env->position = 0;
     env->amplitude = 0.0f;
-
-    // Convert times to samples
-    env->attack_samples = (size_t)(attack * SAMPLE_RATE / 1000.0);
-    env->decay_samples = (size_t)(decay * SAMPLE_RATE / 1000.0);
-    env->release_samples = (size_t)(release * SAMPLE_RATE / 1000.0);
 }
 
-void do_envelope(Envelope *env, Sint16 *stream, size_t stream_len, int keys_pressed) {
+float do_envelope(Envelope *env, int keys_pressed) {
+    size_t attack_samples = env->attack_time * SAMPLE_RATE / 1000.0;
+    size_t decay_samples = env->decay_time * SAMPLE_RATE / 1000.0;
+    size_t release_samples = env->release_time * SAMPLE_RATE / 1000.0;
     switch (env->state) {
         case ATTACK:
-            if (!keys_pressed) 
-                env->state = IDLE;
+            env->amplitude = (float)env->position / attack_samples;
+            env->position++;
+            if (env->position >= attack_samples) {
+                env->position = 0;
+                env->state = DECAY;
+            }
+            if (!keys_pressed) { // Key release moves to release phase
+                env->state = RELEASE;
+                env->position = 0;
+            }
             break;
-        case IDLE:
-            if (keys_pressed) 
+
+        case DECAY:
+            env->amplitude = 1.0f - ((1.0f - env->sustain_level) * (float)env->position / decay_samples);
+            env->position++;
+            if (env->position >= decay_samples) {
+                env->state = SUSTAIN;
+            }
+            if (!keys_pressed) { // Key release moves to release phase
+                env->state = RELEASE;
+                env->position = 0;
+            }
+            break;
+
+        case SUSTAIN:
+            env->amplitude = env->sustain_level;
+            if (!keys_pressed) { // Key release moves to release phase
+                env->state = RELEASE;
+                env->position = 0;
+            }
+            break;
+
+        case RELEASE:
+            env->amplitude = env->sustain_level * (1.0f - (float)env->position / release_samples);
+            env->position++;
+            if (env->position >= release_samples) {
+                env->state = IDLE;
+                env->amplitude = 0.0f;
+            }
+            if (keys_pressed) { // Key press moves to attack phase
                 env->state = ATTACK;
-            else
-                for (size_t i = 0; i < stream_len; i++) {
-                    stream[i] = 0;
-                }
+                env->position = 0;
+            }
+            break;
+
+        case IDLE:
+            env->amplitude = 0.0f;
+            if (keys_pressed) { // Key press moves to attack phase
+                env->state = ATTACK;
+                env->position = 0;
+            }
             break;
     }
+    return env->amplitude;
 }
 
 typedef struct {
@@ -270,7 +307,11 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
     }
     get_sample(gen, gen->curr_sample, stream_len);
     filter(gen, (Sint16*) stream, stream_len);
-    do_envelope(&gen->env, stream, stream_len, gen->keys_pressed);
+    // apply envelope
+    for (size_t i = 0; i < stream_len; i++) {
+        float env_amp = do_envelope(&gen->env, gen->keys_pressed);
+        stream[i] *= env_amp;
+    }
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
     }
@@ -370,6 +411,10 @@ typedef enum {
     SLIDER_VOLUME,
     SLIDER_FILTER,
     SLIDER_SHAPE,
+    SLIDER_ATTACK,
+    SLIDER_DECAY,
+    SLIDER_SUSTAIN,
+    SLIDER_RELEASE,
 } Slider;
 
 #define WAVE_PREVIEW_SAMPLES 100
@@ -393,7 +438,7 @@ int main(void) {
     }
     
     Envelope env;
-    init_envelope(&env, 0, 0, 0, 0);
+    init_envelope(&env, 100, 200, 0.7, 300);
     KeyStack key_stack;
     init_key_stack(&key_stack);
 
@@ -427,6 +472,7 @@ int main(void) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             // printf("%d\n", gen.keys_pressed);
+            // printf("%f\n", env.attack_time);
             int k = event.key.keysym.sym;
             switch(event.type) {
                 case SDL_KEYDOWN:
@@ -437,6 +483,7 @@ int main(void) {
                             if (current_key(&key_stack) != note) {
                                 push_key(&key_stack, note);
                                 gen.keys_pressed = 1;
+                                gen.env.state = ATTACK;
                             }
                         }
                     }
@@ -461,6 +508,7 @@ int main(void) {
                             } else {
                                 gen.note = current_key(&key_stack);
                                 play_note(&gen);
+                                gen.env.state = ATTACK;
                             }
                         }
                     }
@@ -481,6 +529,10 @@ int main(void) {
         slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 30.0f);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 100.0f);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f);
+        slider(renderer, SLIDER_ATTACK, 100.0f, 500.0f, 500.0f, &gen.env.attack_time, 0.0f, 1000.0f);
+        slider(renderer, SLIDER_DECAY, 100.0f, 600.0f, 500.0f, &gen.env.decay_time, 0.0f, 10000.0f);
+        slider(renderer, SLIDER_SUSTAIN, 100.0f, 700.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f);
+        slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 0.0f, 10000.0f);
 
         SDL_RenderPresent(renderer);
         while (1) {
