@@ -6,26 +6,155 @@
 
 #include <SDL.h>
 
-#define FREQ 32000
+#define SAMPLE_RATE 32000
 #define TARGET_FPS 120
 
 double freq_to_period(double f) {
-    return FREQ / f;
+    return SAMPLE_RATE / f;
 }
 double note_and_octave_to_freq(double base_freq, int octave) {
-    if (octave > 0)
-        return base_freq * octave;
     double freq = base_freq;
-    for (int i = 0; i < -octave; i++) {
-        freq /= 2;
+    if (octave > 0) {
+        for (int i = 0; i < octave; i++) {
+            freq *= 2;
+        }
+    } else {
+        for (int i = 0; i < -octave; i++) {
+            freq /= 2;
+        }
     }
     return freq;
 }
+
+typedef struct {
+    int key_id;
+    int note_idx;
+} KeyNote;
+
+const KeyNote NOTE_FROM_KEY[] = {
+    {SDLK_a, 0},
+    {SDLK_w, 1},
+    {SDLK_s, 2},
+    {SDLK_e, 3},
+    {SDLK_d, 4},
+    {SDLK_f, 5},
+    {SDLK_t, 6},
+    {SDLK_g, 7},
+    {SDLK_y, 8},
+    {SDLK_h, 9},
+    {SDLK_u, 10},
+    {SDLK_j, 11},
+    {SDLK_k, 12},
+    {SDLK_o, 13},
+    {SDLK_l, 14},
+    {SDLK_p, 15},
+    {SDLK_SEMICOLON, 16},
+    {SDLK_QUOTE, 17},
+};
 
 const double NOTES[18] = {
     261.63, 277.18, 293.66, 311.13, 329.63, 349.23, 369.99, 392, 415.3, 
     440, 466.16, 493.88, 523.25, 554.37, 587.33, 622.25, 659.26, 698.46,
 };
+
+#define MAX_HELD_KEYS 10  // Define a reasonable limit for held keys
+
+typedef struct {
+    int held_keys[MAX_HELD_KEYS];
+    int top;
+} KeyStack;
+
+void init_key_stack(KeyStack *stack) {
+    stack->top = -1;  // Initialize with an empty stack
+}
+
+void push_key(KeyStack *stack, int key_id) {
+    if (stack->top < MAX_HELD_KEYS - 1) {
+        stack->held_keys[++stack->top] = key_id;  // Push key to the top of the stack
+    }
+}
+
+void pop_key(KeyStack *stack, int key_id) {
+    // Search for the key in the stack
+    int i;
+    for (i = 0; i <= stack->top; i++) {
+        if (stack->held_keys[i] == key_id) {
+            break;
+        }
+    }
+
+    if (i <= stack->top) {
+        // Shift all keys above the popped one down
+        for (int j = i; j < stack->top; j++) {
+            stack->held_keys[j] = stack->held_keys[j + 1];
+        }
+        stack->top--;  // Reduce the stack size
+    }
+}
+
+int current_key(KeyStack *stack) {
+    if (stack->top >= 0) {
+        return stack->held_keys[stack->top];  // Return the key at the top of the stack
+    }
+    return -1;  // Return -1 if the stack is empty (no key is being held)
+}
+
+int is_empty(KeyStack *stack) {
+    return stack->top == -1;
+}
+
+typedef enum {
+    ATTACK,
+    DECAY,
+    SUSTAIN,
+    RELEASE,
+    IDLE,
+} EnvelopeState;
+
+typedef struct {
+    EnvelopeState state;
+    float attack_time;
+    float decay_time;
+    float sustain_level;
+    float release_time;
+    float amplitude;    // Current envelope value
+    size_t position;    // Current position in the envelope
+    size_t attack_samples;
+    size_t decay_samples;
+    size_t release_samples;
+} Envelope;
+
+void init_envelope(Envelope *env, float attack, float decay, float sustain, float release) {
+    env->attack_time = attack;
+    env->decay_time = decay;
+    env->sustain_level = sustain;
+    env->release_time = release;
+    env->state = IDLE;
+    env->position = 0;
+    env->amplitude = 0.0f;
+
+    // Convert times to samples
+    env->attack_samples = (size_t)(attack * SAMPLE_RATE / 1000.0);
+    env->decay_samples = (size_t)(decay * SAMPLE_RATE / 1000.0);
+    env->release_samples = (size_t)(release * SAMPLE_RATE / 1000.0);
+}
+
+void do_envelope(Envelope *env, Sint16 *stream, size_t stream_len, int keys_pressed) {
+    switch (env->state) {
+        case ATTACK:
+            if (!keys_pressed) 
+                env->state = IDLE;
+            break;
+        case IDLE:
+            if (keys_pressed) 
+                env->state = ATTACK;
+            else
+                for (size_t i = 0; i < stream_len; i++) {
+                    stream[i] = 0;
+                }
+            break;
+    }
+}
 
 typedef struct {
     // These are "public" user customizable fields.
@@ -35,17 +164,15 @@ typedef struct {
     double filter;
     int octave;
     int note;
+    int keys_pressed;
     double shape;
+    Envelope env;
 
     // These fields are "private" and should be simply zero initialized and left alone
     int initialized;       // indicates whether the generator was already initialized
-    unsigned int seedp;     // the current state of rand_r
     Sint16 current;         // the current value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
     Sint16 *prev_sample;
     Sint16 *curr_sample;
-    Sint16 sum;
-    Sint16 target;          // the target value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
-    double a;                // interpolator beween `current` and `target`
 } Gen;
 
 static inline double clampf(double v, double lo, double hi) {
@@ -143,6 +270,7 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
     }
     get_sample(gen, gen->curr_sample, stream_len);
     filter(gen, (Sint16*) stream, stream_len);
+    do_envelope(&gen->env, stream, stream_len, gen->keys_pressed);
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
     }
@@ -156,7 +284,9 @@ static void saw_wave_callback(void *userdata, Uint8 *stream, int len)
 }
 
 void play_note(Gen *gen) {
-    gen->period = freq_to_period(note_and_octave_to_freq(NOTES[gen->note], gen->octave));
+    double freq = 440.0 * pow(2.0, gen->octave + (gen->note-9)/12.0);
+    // gen->period = freq_to_period(note_and_octave_to_freq(NOTES[gen->note], gen->octave));
+    gen->period = freq_to_period(freq);
 }
 
 #define HEXCOLOR(code) \
@@ -250,7 +380,7 @@ int main(void) {
         exit(1);
     }
 
-    SDL_Window *window = SDL_CreateWindow("synth", 0, 0, 800, 600, SDL_WINDOW_RESIZABLE);
+    SDL_Window *window = SDL_CreateWindow("monotron", 0, 0, 800, 600, SDL_WINDOW_RESIZABLE);
     if (window == NULL) {
         fprintf(stderr, "ERROR: could not create a window: %s\n", SDL_GetError());
         exit(1);
@@ -261,16 +391,22 @@ int main(void) {
         fprintf(stderr, "ERROR: could not create a renderer: %s\n", SDL_GetError());
         exit(1);
     }
+    
+    Envelope env;
+    init_envelope(&env, 0, 0, 0, 0);
+    KeyStack key_stack;
+    init_key_stack(&key_stack);
 
     Gen gen = {
         .period = 400.0f,
         .volume = 10.0f,
         .filter = 0.0f,
         .shape = 0.0f,
+        .env = env,
     };
 
     SDL_AudioSpec desired = {
-        .freq = FREQ,
+        .freq = SAMPLE_RATE,
         .format = AUDIO_S16LSB,
         .channels = 1,
         .callback = saw_wave_callback,
@@ -290,71 +426,44 @@ int main(void) {
     while (!quit) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            // printf("%d\n", gen.keys_pressed);
+            int k = event.key.keysym.sym;
             switch(event.type) {
                 case SDL_KEYDOWN:
-                    switch(event.key.keysym.sym) {
+                    // printf("%d\n", k);
+                    for (int i = 0; i < sizeof(NOTE_FROM_KEY)/sizeof(KeyNote); i++) {
+                        if (NOTE_FROM_KEY[i].key_id == k) {
+                            int note = NOTE_FROM_KEY[i].note_idx;
+                            if (current_key(&key_stack) != note) {
+                                push_key(&key_stack, note);
+                                gen.keys_pressed = 1;
+                            }
+                        }
+                    }
+                    switch(k) {
                         case SDLK_z:
                             gen.octave = gen.octave - 1;
                             break;
                         case SDLK_x:
                             gen.octave = gen.octave + 1;
                             break;
-                        case SDLK_a:
-                            gen.note = 0;
-                            break;
-                        case SDLK_w:
-                            gen.note = 1;
-                            break;
-                        case SDLK_s:
-                            gen.note = 2;
-                            break;
-                        case SDLK_e:
-                            gen.note = 3;
-                            break;
-                        case SDLK_d:
-                            gen.note = 4;
-                            break;
-                        case SDLK_f:
-                            gen.note = 5;
-                            break;
-                        case SDLK_t:
-                            gen.note = 6;
-                            break;
-                        case SDLK_g:
-                            gen.note = 7;
-                            break;
-                        case SDLK_y:
-                            gen.note = 8;
-                            break;
-                        case SDLK_h:
-                            gen.note = 9;
-                            break;
-                        case SDLK_u:
-                            gen.note = 10;
-                            break;
-                        case SDLK_j:
-                            gen.note = 11;
-                            break;
-                        case SDLK_k:
-                            gen.note = 12;
-                            break;
-                        case SDLK_o:
-                            gen.note = 13;
-                            break;
-                        case SDLK_l:
-                            gen.note = 14;
-                            break;
-                        case SDLK_p:
-                            gen.note = 15;
-                            break;
-                        case SDLK_SEMICOLON:
-                            gen.note = 16;
-                            break;
-                        case SDLK_QUOTE:
-                            gen.note = 17;
-                            break;
                     }
+                    gen.note = current_key(&key_stack);
                     play_note(&gen);
+                    break;
+                case SDL_KEYUP:
+                    for (int i = 0; i < sizeof(NOTE_FROM_KEY)/sizeof(KeyNote); i++) {
+                        if (NOTE_FROM_KEY[i].key_id == k) {
+                            int note = NOTE_FROM_KEY[i].note_idx;
+                            pop_key(&key_stack, note);
+                            if (is_empty(&key_stack)) {
+                                gen.keys_pressed = 0;
+                            } else {
+                                gen.note = current_key(&key_stack);
+                                play_note(&gen);
+                            }
+                        }
+                    }
                     break;
                 case SDL_QUIT:
                     quit = true;
