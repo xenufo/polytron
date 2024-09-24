@@ -155,13 +155,16 @@ typedef struct {
     double modenv_filter_influence;
     double modenv_shape_influence;
     int bg_color;
+    double lfo_rate;
 
     // These fields are "private" and should be simply zero initialized and left alone
     int initialized;       // indicates whether the generator was already initialized
-    Sint16 current;         // the current value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
+    Uint64 t_osc;         
+    Uint64 t_lfo;        
     Sint16 *prev_sample;
     Sint16 *curr_sample;
     double *mod_envelope;
+    double *lfo;
 } Gen;
 
 
@@ -291,7 +294,7 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
     for (int i = 0; i < stream_len; i++) {
         int window_size = K - K * gen->modenv_filter_influence * do_envelope(gen, 1); 
         if (window_size <= 0) {
-            stream[i] = gen->volume * gen->curr_sample[i];
+            stream[i] = gen->curr_sample[i];
             continue;
         }
         int start_index = i - window_size + 1;
@@ -310,7 +313,7 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
             count++;
         }
 
-        stream[i] = gen->volume * (double)sum / count;  // Calculate the average as a double
+        stream[i] = (double)sum / count;  // Calculate the average as a double
     }
 }
 
@@ -318,14 +321,33 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     int r = gen->period;
     for (size_t i=0; i < stream_len; i++) {
         // saw wave
-        Sint16 a = 200 * (1 - (gen->current % r) / gen->period);
+        Sint16 a = 200 * (1 - (gen->t_osc % r) / gen->period);
         // square wave
-        Sint16 b = 200 * ((1 - (gen->current % r) / gen->period) > 0.5);
+        Sint16 b = 200 * ((1 - (gen->t_osc % r) / gen->period) > 0.5);
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
         sample[i] = lerpf(a, b, shape);
-        gen->current++;
-        if (gen->current > gen->period) {
-            gen->current = 0;
+        gen->t_osc++;
+        if (gen->t_osc > gen->period) {
+            gen->t_osc = 0;
+        }
+    }
+}
+
+static void get_lfo(Gen *gen, size_t stream_len) {
+    int r = expf(-9*gen->lfo_rate) * 50 * (1 + SAMPLE_RATE * (1.0-gen->lfo_rate));
+    for (size_t i=0; i < stream_len; i++) {
+        // triangle wave
+        double val;
+        if (gen->t_lfo <= r/2.0f) {
+            val = 2.0f/r * gen->t_lfo;
+        }
+        else
+            val = 2.0f - 2.0f/(double)r * gen->t_lfo;
+        gen->lfo[i] = val;
+        // printf("%f\n", val);
+        gen->t_lfo++;
+        if (gen->t_lfo >= r) {
+            gen->t_lfo = 0;
         }
     }
 }
@@ -344,18 +366,20 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
         }
         gen->curr_sample = malloc(stream_len * (sizeof *stream));
         gen->mod_envelope = malloc(stream_len * (sizeof (double)));
+        gen->lfo = malloc(stream_len * (sizeof (double)));
         gen->initialized = 1;
     }
     // compute mod envelope
     for (size_t i = 0; i < stream_len; i++) {
         gen->mod_envelope[i] = do_envelope(gen, 1);
     }
+    get_lfo(gen, stream_len);
     get_sample(gen, gen->curr_sample, stream_len);
 
     filter(gen, (Sint16*) stream, stream_len);
     // apply envelope
     for (size_t i = 0; i < stream_len; i++) {
-        stream[i] *= do_envelope(gen, 0);
+        stream[i] *= gen->lfo[i]*gen->volume * do_envelope(gen, 0);
     }
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
@@ -473,6 +497,7 @@ typedef enum {
     SLIDER_DECAY,
     SLIDER_SUSTAIN,
     SLIDER_RELEASE,
+    SLIDER_LFORATE,
     SLIDER_MODENV_FILTER_INFLUENCE,
     SLIDER_MODENV_SHAPE_INFLUENCE,
     SLIDER_MODATTACK,
@@ -520,6 +545,8 @@ int main(void) {
         .env = env,
         .mod_env = mod_env,
         .bg_color = BACKGROUND_COLOR,
+        .t_osc = 0,
+        .t_lfo = 0,
     };
 
     SDL_AudioSpec desired = {
@@ -605,6 +632,9 @@ int main(void) {
         slider(renderer, SLIDER_DECAY, 100.0f, 600.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f);
         slider(renderer, SLIDER_SUSTAIN, 100.0f, 700.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f);
         slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f);
+
+        slider(renderer, SLIDER_LFORATE, 700.0f, 100.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f);
+
         slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 400.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_MODATTACK, 700.0f, 500.0f, 500.0f, &gen.mod_env.attack_time, 10.0f, 1000.0f);
