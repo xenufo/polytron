@@ -152,6 +152,8 @@ typedef struct {
     double shape;
     Envelope env;
     Envelope mod_env;
+    double modenv_filter_influence;
+    double modenv_shape_influence;
     int bg_color;
 
     // These fields are "private" and should be simply zero initialized and left alone
@@ -159,6 +161,7 @@ typedef struct {
     Sint16 current;         // the current value of the generate sample (between SDL_MIN_SINT16 and SDL_MAX_SINT16)
     Sint16 *prev_sample;
     Sint16 *curr_sample;
+    double *mod_envelope;
 } Gen;
 
 
@@ -286,7 +289,7 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
     // Step 1: Concatenate the previous chunk with the current chunk
     int buffer_size = stream_len;  // Size of carry-over from the previous chunk
     for (int i = 0; i < stream_len; i++) {
-        int window_size = K - K*do_envelope(gen, 1); 
+        int window_size = K - K * gen->modenv_filter_influence * do_envelope(gen, 1); 
         if (window_size <= 0) {
             stream[i] = gen->volume * gen->curr_sample[i];
             continue;
@@ -318,7 +321,8 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         Sint16 a = 200 * (1 - (gen->current % r) / gen->period);
         // square wave
         Sint16 b = 200 * ((1 - (gen->current % r) / gen->period) > 0.5);
-        sample[i] = lerpf(a, b, gen->shape);
+        double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
+        sample[i] = lerpf(a, b, shape);
         gen->current++;
         if (gen->current > gen->period) {
             gen->current = 0;
@@ -339,15 +343,19 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
             gen->prev_sample[i] = 0;
         }
         gen->curr_sample = malloc(stream_len * (sizeof *stream));
+        gen->mod_envelope = malloc(stream_len * (sizeof (double)));
         gen->initialized = 1;
+    }
+    // compute mod envelope
+    for (size_t i = 0; i < stream_len; i++) {
+        gen->mod_envelope[i] = do_envelope(gen, 1);
     }
     get_sample(gen, gen->curr_sample, stream_len);
 
     filter(gen, (Sint16*) stream, stream_len);
     // apply envelope
     for (size_t i = 0; i < stream_len; i++) {
-        float env_amp = do_envelope(gen, 0);
-        stream[i] *= env_amp;
+        stream[i] *= do_envelope(gen, 0);
     }
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
@@ -380,6 +388,20 @@ static int active_id = -1;
 #define SLIDER_COLOR 0x444444FF
 #define SLIDER_GRIP_SIZE 10.0f
 #define SLIDER_GRIP_COLOR 0xFF7700FF
+
+// 
+// static void knob(SDL_Renderer *renderer, int id,
+                   // double pos_x, double pos_y, double width,
+                   // double *value, double min, double max)
+// {
+        // SDL_Rect rect = {
+            // .x = pos_x,
+            // .y = pos_y - SLIDER_THICCNESS * 0.5f,
+            // .w = len,
+            // .h = SLIDER_THICCNESS,
+        // };
+// 
+// }
 
 static void slider(SDL_Renderer *renderer, int id,
                    double pos_x, double pos_y, double len,
@@ -451,11 +473,16 @@ typedef enum {
     SLIDER_DECAY,
     SLIDER_SUSTAIN,
     SLIDER_RELEASE,
+    SLIDER_MODENV_FILTER_INFLUENCE,
+    SLIDER_MODENV_SHAPE_INFLUENCE,
     SLIDER_MODATTACK,
     SLIDER_MODDECAY,
     SLIDER_MODSUSTAIN,
     SLIDER_MODRELEASE,
 } Slider;
+typedef enum {
+    KNOB_1 = 0,
+} Knob;
 
 #define WAVE_PREVIEW_SAMPLES 100
 
@@ -578,6 +605,8 @@ int main(void) {
         slider(renderer, SLIDER_DECAY, 100.0f, 600.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f);
         slider(renderer, SLIDER_SUSTAIN, 100.0f, 700.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f);
         slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f);
+        slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f);
+        slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 400.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_MODATTACK, 700.0f, 500.0f, 500.0f, &gen.mod_env.attack_time, 10.0f, 1000.0f);
         slider(renderer, SLIDER_MODDECAY, 700.0f, 600.0f, 500.0f, &gen.mod_env.decay_time, 10.0f, 10000.0f);
         slider(renderer, SLIDER_MODSUSTAIN, 700.0f, 700.0f, 500.0f, &gen.mod_env.sustain_level, 0.0f, 1.0f);
