@@ -154,6 +154,7 @@ typedef struct {
     Envelope mod_env;
     double modenv_filter_influence;
     double modenv_shape_influence;
+    double lfo_vol_influence;
     int bg_color;
     double lfo_rate;
 
@@ -377,9 +378,11 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
     get_sample(gen, gen->curr_sample, stream_len);
 
     filter(gen, (Sint16*) stream, stream_len);
-    // apply envelope
+    // scale volume and apply envelope
     for (size_t i = 0; i < stream_len; i++) {
-        stream[i] *= gen->lfo[i]*gen->volume * do_envelope(gen, 0);
+        stream[i] *= gen->volume;
+        stream[i] *= (1.0f - gen->lfo[i] * gen->lfo_vol_influence);
+        stream[i] *= do_envelope(gen, 0);
     }
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
@@ -498,6 +501,7 @@ typedef enum {
     SLIDER_SUSTAIN,
     SLIDER_RELEASE,
     SLIDER_LFORATE,
+    SLIDER_LFO_VOL_INFLUENCE,
     SLIDER_MODENV_FILTER_INFLUENCE,
     SLIDER_MODENV_SHAPE_INFLUENCE,
     SLIDER_MODATTACK,
@@ -625,18 +629,19 @@ int main(void) {
         // TODOO: automatic layouting of the widgets based on the window size
 
         slider(renderer, SLIDER_FREQ, 100.0f, 100.0f, 500.0f, &gen.period, 10.0f, 1000.0f);
-        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 30.0f);
-        slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 100.0f);
+        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 50.0f);
+        slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f);
         slider(renderer, SLIDER_ATTACK, 100.0f, 500.0f, 500.0f, &gen.env.attack_time, 10.0f, 1000.0f);
         slider(renderer, SLIDER_DECAY, 100.0f, 600.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f);
         slider(renderer, SLIDER_SUSTAIN, 100.0f, 700.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f);
         slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f);
 
+        slider(renderer, SLIDER_LFO_VOL_INFLUENCE, 700.0f, 050.0f, 500.0f, &gen.lfo_vol_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_LFORATE, 700.0f, 100.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f);
 
         slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 400.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
+        slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 350.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_MODATTACK, 700.0f, 500.0f, 500.0f, &gen.mod_env.attack_time, 10.0f, 1000.0f);
         slider(renderer, SLIDER_MODDECAY, 700.0f, 600.0f, 500.0f, &gen.mod_env.decay_time, 10.0f, 10000.0f);
         slider(renderer, SLIDER_MODSUSTAIN, 700.0f, 700.0f, 500.0f, &gen.mod_env.sustain_level, 0.0f, 1.0f);
