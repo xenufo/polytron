@@ -155,6 +155,7 @@ typedef struct {
     double modenv_filter_influence;
     double modenv_shape_influence;
     double lfo_vol_influence;
+    double lfo_pitch_influence;
     int bg_color;
     double lfo_rate;
 
@@ -319,12 +320,13 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
 }
 
 static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
-    int r = gen->period;
+    double r;
     for (size_t i=0; i < stream_len; i++) {
+        r = gen->period * (0.1+gen->lfo_pitch_influence*gen->lfo[i]);
         // saw wave
-        Sint16 a = 200 * (1 - (gen->t_osc % r) / gen->period);
+        Sint16 a = 200 * (1 - (gen->t_osc % (int)r) / r);
         // square wave
-        Sint16 b = 200 * ((1 - (gen->t_osc % r) / gen->period) > 0.5);
+        Sint16 b = 200 * ((1 - (gen->t_osc % (int)r) / r) > 0.5);
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
         sample[i] = lerpf(a, b, shape);
         gen->t_osc++;
@@ -502,6 +504,7 @@ typedef enum {
     SLIDER_RELEASE,
     SLIDER_LFORATE,
     SLIDER_LFO_VOL_INFLUENCE,
+    SLIDER_LFO_PITCH_INFLUENCE,
     SLIDER_MODENV_FILTER_INFLUENCE,
     SLIDER_MODENV_SHAPE_INFLUENCE,
     SLIDER_MODATTACK,
@@ -638,7 +641,8 @@ int main(void) {
         slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f);
 
         slider(renderer, SLIDER_LFO_VOL_INFLUENCE, 700.0f, 050.0f, 500.0f, &gen.lfo_vol_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_LFORATE, 700.0f, 100.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f);
+        slider(renderer, SLIDER_LFO_PITCH_INFLUENCE, 700.0f, 100.0f, 500.0f, &gen.lfo_pitch_influence, 0.0f, 1.0f);
+        slider(renderer, SLIDER_LFORATE, 700.0f, 150.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f);
 
         slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f);
         slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 350.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
