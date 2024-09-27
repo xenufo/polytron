@@ -322,15 +322,15 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
 static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     double r;
     for (size_t i=0; i < stream_len; i++) {
-        r = gen->period * (0.1+gen->lfo_pitch_influence*gen->lfo[i]);
+        r = gen->period * (1+powf(gen->lfo_pitch_influence,2)*2*(gen->lfo[i]-0.5f));
         // saw wave
-        Sint16 a = 200 * (1 - (gen->t_osc % (int)r) / r);
+        Sint16 a = 200 * (1 - ((double)gen->t_osc - r) / r);
         // square wave
-        Sint16 b = 200 * ((1 - (gen->t_osc % (int)r) / r) > 0.5);
+        Sint16 b = 200 * ((1 - ((double)gen->t_osc - r) / r) > 0.5);
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
         sample[i] = lerpf(a, b, shape);
         gen->t_osc++;
-        if (gen->t_osc > gen->period) {
+        if (gen->t_osc > r) {
             gen->t_osc = 0;
         }
     }
