@@ -6,7 +6,7 @@
 
 #include <SDL.h>
 
-#define SAMPLE_RATE 32000
+#define SAMPLE_RATE 512000
 #define TARGET_FPS 120
 #define BACKGROUND_COLOR 0x181818FF
 #define EPSILON 0.000000001
@@ -321,12 +321,14 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
 
 static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     double r;
+    double k = 1;
     for (size_t i=0; i < stream_len; i++) {
-        r = gen->period * (1+powf(gen->lfo_pitch_influence,2)*2*(gen->lfo[i]-0.5f));
+        // r = 1.0f/(1.0f/gen->period + logf(1+expf(gen->lfo_pitch_influence)*2*(gen->lfo[i]-0.5f)));
+        r = gen->period * powf(2, -k *powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
         // saw wave
         Sint16 a = 200 * (1 - ((double)gen->t_osc - r) / r);
         // square wave
-        Sint16 b = 200 * ((1 - ((double)gen->t_osc - r) / r) > 0.5);
+        Sint16 b = 200 * (((double)gen->t_osc) > r*0.5f);
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
         sample[i] = lerpf(a, b, shape);
         gen->t_osc++;
