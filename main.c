@@ -8,8 +8,27 @@
 
 #define SAMPLE_RATE 512000
 #define TARGET_FPS 120
-#define BACKGROUND_COLOR 0x181818FF
+#define BACKGROUND_COLOR 0x121212FF
 #define EPSILON 0.000000001
+
+#define DARK_GREY     0x282828FF
+#define GREY          0x665f41FF
+#define LIGHT_GREY    0xA89984FF
+#define WHITE         0xBDB081FF
+
+#define RED           0xCC331DFF
+#define GREEN         0x7B8234FF
+#define YELLOW        0xD7993CFF
+#define BLUE          0x458571FF
+#define MAGENTA       0xB15F5DFF
+#define CYAN          0x7C9D6AFF
+
+#define LIGHT_RED     0xDC580EFF
+#define LIGHT_GREEN   0xB8BB26FF
+#define LIGHT_YELLOW  0xFABD2FFF
+#define LIGHT_BLUE    0x83A583FF
+#define LIGHT_MAGENTA 0xD3869BFF
+#define LIGHT_CYAN    0x8EC07CFF
 
 static inline double lerpf(double a, double b, double t) {
     return (b - a) * t + a;
@@ -326,7 +345,7 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         // r = 1.0f/(1.0f/gen->period + logf(1+expf(gen->lfo_pitch_influence)*2*(gen->lfo[i]-0.5f)));
         r = gen->period * powf(2, -k *powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
         // saw wave
-        Sint16 a = 200 * (1 - ((double)gen->t_osc - r) / r);
+        Sint16 a = 200 * (((double)gen->t_osc - r) / r);
         // square wave
         Sint16 b = 200 * (((double)gen->t_osc) > r*0.5f);
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
@@ -416,7 +435,7 @@ void play_note(Gen *gen) {
 static int active_id = -1;
 
 #define SLIDER_THICCNESS 5.0f
-#define SLIDER_COLOR 0x444444FF
+#define SLIDER_COLOR DARK_GREY
 #define SLIDER_GRIP_SIZE 10.0f
 #define SLIDER_GRIP_COLOR 0xFF7700FF
 
@@ -436,7 +455,7 @@ static int active_id = -1;
 
 static void slider(SDL_Renderer *renderer, int id,
                    double pos_x, double pos_y, double len,
-                   double *value, double min, double max)
+                   double *value, double min, double max, int color)
 {
     // TODO: display the current value of the slider
 
@@ -459,7 +478,7 @@ static void slider(SDL_Renderer *renderer, int id,
 
         // TODO: the grip should go outside of the slider body
 
-        SDL_SetRenderDrawColor(renderer, HEXCOLOR(SLIDER_GRIP_COLOR));
+        SDL_SetRenderDrawColor(renderer, HEXCOLOR(color));
         SDL_Rect rect = {
             .x = pos_x - SLIDER_GRIP_SIZE + grip_value,
             .y = pos_y - SLIDER_GRIP_SIZE,
@@ -540,7 +559,7 @@ int main(void) {
     
     Envelope env;
     Envelope mod_env;
-    init_envelope(&env, 100, 0.5, 0.7, 0.9);
+    init_envelope(&env, 100, 10, 0.7, 10);
     init_envelope(&mod_env, 100, 0.5, 0.7, 0.9);
     KeyStack key_stack;
     init_key_stack(&key_stack);
@@ -633,25 +652,27 @@ int main(void) {
 
         // TODOO: automatic layouting of the widgets based on the window size
 
-        slider(renderer, SLIDER_FREQ, 100.0f, 100.0f, 500.0f, &gen.period, 10.0f, 1000.0f);
-        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 50.0f);
-        slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f);
-        slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f);
-        slider(renderer, SLIDER_ATTACK, 100.0f, 500.0f, 500.0f, &gen.env.attack_time, 10.0f, 1000.0f);
-        slider(renderer, SLIDER_DECAY, 100.0f, 600.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f);
-        slider(renderer, SLIDER_SUSTAIN, 100.0f, 700.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f);
-        slider(renderer, SLIDER_RELEASE, 100.0f, 800.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f);
+        // slider(renderer, SLIDER_FREQ, 100.0f, 100.0f, 500.0f, &gen.period, 10.0f, 1000.0f);
+        slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 50.0f, LIGHT_RED);
+        slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f, LIGHT_GREEN);
+        slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f, BLUE);
 
-        slider(renderer, SLIDER_LFO_VOL_INFLUENCE, 700.0f, 050.0f, 500.0f, &gen.lfo_vol_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_LFO_PITCH_INFLUENCE, 700.0f, 100.0f, 500.0f, &gen.lfo_pitch_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_LFORATE, 700.0f, 150.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f);
+        slider(renderer, SLIDER_ATTACK, 100.0f, 500.0f, 500.0f, &gen.env.attack_time, 10.0f, 1000.0f, YELLOW);
+        slider(renderer, SLIDER_DECAY, 100.0f, 550.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f, MAGENTA);
+        slider(renderer, SLIDER_SUSTAIN, 100.0f, 600.0f, 500.0f, &gen.env.sustain_level, 0.0f, 1.0f, GREEN);
+        slider(renderer, SLIDER_RELEASE, 100.0f, 650.0f, 500.0f, &gen.env.release_time, 10.0f, 10000.0f, LIGHT_BLUE);
 
-        slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 350.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f);
-        slider(renderer, SLIDER_MODATTACK, 700.0f, 500.0f, 500.0f, &gen.mod_env.attack_time, 10.0f, 1000.0f);
-        slider(renderer, SLIDER_MODDECAY, 700.0f, 600.0f, 500.0f, &gen.mod_env.decay_time, 10.0f, 10000.0f);
-        slider(renderer, SLIDER_MODSUSTAIN, 700.0f, 700.0f, 500.0f, &gen.mod_env.sustain_level, 0.0f, 1.0f);
-        slider(renderer, SLIDER_MODRELEASE, 700.0f, 800.0f, 500.0f, &gen.mod_env.release_time, 10.0f, 10000.0f);
+        slider(renderer, SLIDER_LFO_VOL_INFLUENCE, 700.0f, 050.0f, 500.0f, &gen.lfo_vol_influence, 0.0f, 1.0f, RED);
+        slider(renderer, SLIDER_LFO_PITCH_INFLUENCE, 700.0f, 100.0f, 500.0f, &gen.lfo_pitch_influence, 0.0f, 1.0f, LIGHT_MAGENTA);
+        slider(renderer, SLIDER_LFORATE, 700.0f, 150.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f, LIGHT_CYAN);
+
+        slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f, GREEN);
+        slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 400.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f, LIGHT_BLUE);
+
+        slider(renderer, SLIDER_MODATTACK, 700.0f, 500.0f, 500.0f, &gen.mod_env.attack_time, 10.0f, 1000.0f, YELLOW);
+        slider(renderer, SLIDER_MODDECAY, 700.0f, 550.0f, 500.0f, &gen.mod_env.decay_time, 10.0f, 10000.0f, MAGENTA);
+        slider(renderer, SLIDER_MODSUSTAIN, 700.0f, 600.0f, 500.0f, &gen.mod_env.sustain_level, 0.0f, 1.0f, GREEN);
+        slider(renderer, SLIDER_MODRELEASE, 700.0f, 650.0f, 500.0f, &gen.mod_env.release_time, 10.0f, 10000.0f, LIGHT_BLUE);
 
         SDL_RenderPresent(renderer);
         while (1) {
