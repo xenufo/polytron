@@ -7,6 +7,7 @@
 #include <SDL.h>
 
 #define SAMPLE_RATE 512000
+#define NUM_SAMPLES 4096
 #define TARGET_FPS 120
 #define BACKGROUND_COLOR 0x121212FF
 #define EPSILON 0.000000001
@@ -177,6 +178,7 @@ typedef struct {
     double lfo_pitch_influence;
     int bg_color;
     double lfo_rate;
+    double mix_noise;
 
     // These fields are "private" and should be simply zero initialized and left alone
     int initialized;       // indicates whether the generator was already initialized
@@ -345,11 +347,15 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         // r = 1.0f/(1.0f/gen->period + logf(1+expf(gen->lfo_pitch_influence)*2*(gen->lfo[i]-0.5f)));
         r = gen->period * powf(2, -k *powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
         // saw wave
-        Sint16 a = 200 * (((double)gen->t_osc - r) / r);
+        Sint16 saw = 200 * (((double)gen->t_osc - r) / r);
         // square wave
-        Sint16 b = 200 * (((double)gen->t_osc) > r*0.5f);
+        Sint16 square = 200 * (((double)gen->t_osc) > r*0.5f);
+        // noise
+        Sint16 noise = rand() % 400;
+
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
-        sample[i] = lerpf(a, b, shape);
+        Sint16 wave = lerpf(saw, square, shape);
+        sample[i] = lerpf(wave, noise, gen->mix_noise);
         gen->t_osc++;
         if (gen->t_osc > r) {
             gen->t_osc = 0;
@@ -526,6 +532,7 @@ typedef enum {
     SLIDER_LFORATE,
     SLIDER_LFO_VOL_INFLUENCE,
     SLIDER_LFO_PITCH_INFLUENCE,
+    SLIDER_MIX_NOISE,
     SLIDER_MODENV_FILTER_INFLUENCE,
     SLIDER_MODENV_SHAPE_INFLUENCE,
     SLIDER_MODATTACK,
@@ -579,6 +586,7 @@ int main(void) {
 
     SDL_AudioSpec desired = {
         .freq = SAMPLE_RATE,
+        .samples = NUM_SAMPLES,
         .format = AUDIO_S16LSB,
         .channels = 1,
         .callback = saw_wave_callback,
@@ -665,6 +673,8 @@ int main(void) {
         slider(renderer, SLIDER_LFO_VOL_INFLUENCE, 700.0f, 050.0f, 500.0f, &gen.lfo_vol_influence, 0.0f, 1.0f, RED);
         slider(renderer, SLIDER_LFO_PITCH_INFLUENCE, 700.0f, 100.0f, 500.0f, &gen.lfo_pitch_influence, 0.0f, 1.0f, LIGHT_MAGENTA);
         slider(renderer, SLIDER_LFORATE, 700.0f, 150.0f, 500.0f, &gen.lfo_rate, 0.0f, 1.0f, LIGHT_CYAN);
+
+        slider(renderer, SLIDER_MIX_NOISE, 700.0f, 200.0f, 500.0f, &gen.mix_noise, 0.0f, 1.0f, WHITE);
 
         slider(renderer, SLIDER_MODENV_FILTER_INFLUENCE, 700.0f, 300.0f, 500.0f, &gen.modenv_filter_influence, 0.0f, 1.0f, GREEN);
         slider(renderer, SLIDER_MODENV_SHAPE_INFLUENCE, 700.0f, 400.0f, 500.0f, &gen.modenv_shape_influence, 0.0f, 1.0f, LIGHT_BLUE);
