@@ -179,6 +179,7 @@ typedef struct {
     int bg_color;
     double lfo_rate;
     double mix_noise;
+    double mix_sine;
 
     // These fields are "private" and should be simply zero initialized and left alone
     int initialized;       // indicates whether the generator was already initialized
@@ -188,6 +189,7 @@ typedef struct {
     Sint16 *curr_sample;
     double *mod_envelope;
     double *lfo;
+    bool do_print;
 } Gen;
 
 
@@ -347,14 +349,17 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         // r = 1.0f/(1.0f/gen->period + logf(1+expf(gen->lfo_pitch_influence)*2*(gen->lfo[i]-0.5f)));
         r = gen->period * powf(2, -k *powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
         // saw wave
-        Sint16 saw = 200 * (((double)gen->t_osc - r) / r);
-        // square wave
-        Sint16 square = 200 * (((double)gen->t_osc) > r*0.5f);
+        Sint16 saw = 200 * -1/r * ((double)gen->t_osc - r);
+        // // square wave
+        Sint16 square = 200 * ((double)gen->t_osc < r/2);
+        // sine wave
+        Sint16 sine = 100 * (sin(6.28/r * gen->t_osc)+1);
         // noise
         Sint16 noise = rand() % 400;
 
         double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
         Sint16 wave = lerpf(saw, square, shape);
+        wave = lerpf(wave, sine, gen->mix_sine);
         sample[i] = lerpf(wave, noise, gen->mix_noise);
         gen->t_osc++;
         if (gen->t_osc > r) {
@@ -385,7 +390,6 @@ static void get_lfo(Gen *gen, size_t stream_len) {
 static void print_sample(Sint16 *sample, size_t stream_len) {
     for (size_t i = 0; i < stream_len; i++)
         printf("%d ", sample[i]);
-    printf("\n");
 }
 
 static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
@@ -407,16 +411,19 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
     get_sample(gen, gen->curr_sample, stream_len);
 
     filter(gen, (Sint16*) stream, stream_len);
-    // scale volume and apply envelope
-    for (size_t i = 0; i < stream_len; i++) {
-        stream[i] *= gen->volume;
-        stream[i] *= (1.0f - gen->lfo[i] * gen->lfo_vol_influence);
+
+    for (size_t i = 0; i < stream_len; i++) 
         stream[i] *= do_envelope(gen, 0);
-    }
+    for (size_t i = 0; i < stream_len; i++)
+        stream[i] *= (1.0f - gen->lfo[i] * gen->lfo_vol_influence);
+    if (gen->do_print)
+        print_sample(stream, stream_len);
+    for (size_t i = 0; i < stream_len; i++)
+        stream[i] *= gen->volume;
+
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
     }
-    // print_sample(stream, stream_len);
 }
 
 static void saw_wave_callback(void *userdata, Uint8 *stream, int len)
@@ -525,6 +532,7 @@ typedef enum {
     SLIDER_VOLUME,
     SLIDER_FILTER,
     SLIDER_SHAPE,
+    SLIDER_MIX_SINE,
     SLIDER_ATTACK,
     SLIDER_DECAY,
     SLIDER_SUSTAIN,
@@ -546,7 +554,7 @@ typedef enum {
 
 #define WAVE_PREVIEW_SAMPLES 100
 
-int main(void) {
+int main(int argc, char **argv) {
     if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO) < 0) {
         fprintf(stderr, "ERROR: could not initialize SDL: %s\n", SDL_GetError());
         exit(1);
@@ -582,6 +590,7 @@ int main(void) {
         .bg_color = BACKGROUND_COLOR,
         .t_osc = 0,
         .t_lfo = 0,
+        .do_print = argc>1,
     };
 
     SDL_AudioSpec desired = {
@@ -664,6 +673,7 @@ int main(void) {
         slider(renderer, SLIDER_VOLUME, 100.0f, 200.0f, 500.0f, &gen.volume, 1.0f, 50.0f, LIGHT_RED);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f, LIGHT_GREEN);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f, BLUE);
+        slider(renderer, SLIDER_MIX_SINE, 100.0f, 450.0f, 500.0f, &gen.mix_sine, 0.0f, 1.0f, LIGHT_BLUE);
 
         slider(renderer, SLIDER_ATTACK, 100.0f, 500.0f, 500.0f, &gen.env.attack_time, 10.0f, 1000.0f, YELLOW);
         slider(renderer, SLIDER_DECAY, 100.0f, 550.0f, 500.0f, &gen.env.decay_time, 10.0f, 10000.0f, MAGENTA);
