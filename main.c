@@ -327,10 +327,8 @@ void high_pass(Gen *gen, Sint16 *stream, size_t stream_len) {
 
 void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
     Sint16 *filtered = malloc(stream_len*sizeof(filtered));
-    int K = gen->filter;
-    // Step 1: Concatenate the previous chunk with the current chunk
-    int buffer_size = stream_len;  // Size of carry-over from the previous chunk
     for (int i = 0; i < stream_len; i++) {
+        int K = gen->filter;
         int window_size = K - K * gen->modenv_filter_influence * do_envelope(gen, 1); 
         if (window_size <= 0) {
             filtered[i] = stream[i];
@@ -340,13 +338,13 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
         int sum = 0;
         int count = 0;
 
-        // Step 2: Handle overlap from previous chunk
-        for (int j = start_index; j < 0 && j + buffer_size >= 0; j++) {
-            sum += gen->prev_sample[buffer_size + j];  // Add from the buffer of the previous chunk
+        // Handle overlap from previous chunk
+        for (int j = start_index; j < 0 && j + stream_len >= 0; j++) {
+            sum += gen->prev_sample[stream_len + j];  // Add from the buffer of the previous chunk
             count++;
         }
 
-        // Step 3: Process current chunk normally
+        // Process current chunk normally
         for (int j = (start_index >= 0 ? start_index : 0); j <= i; j++) {
             sum += stream[j];  // Accumulate using long long
             count++;
