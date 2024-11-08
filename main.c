@@ -561,7 +561,7 @@ int main(int argc, char **argv) {
         exit(1);
     }
 
-    SDL_Window *window = SDL_CreateWindow("monotron", 0, 0, 800, 600, SDL_WINDOW_RESIZABLE);
+    SDL_Window *window = SDL_CreateWindow("Polytron", 0, 0, 800, 600, SDL_WINDOW_RESIZABLE);
     if (window == NULL) {
         fprintf(stderr, "ERROR: could not create a window: %s\n", SDL_GetError());
         exit(1);
