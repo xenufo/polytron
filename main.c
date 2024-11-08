@@ -372,13 +372,9 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         period = get_period(gen, k);
         for (size_t i=0; i < stream_len; i++) {
             r = period * powf(2, -powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
-            // saw wave
             Sint16 saw = 200 * -1/r * ((double)gen->key_stack->t_osc[k] - r);
-            // square wave
             Sint16 square = 200 * ((double)gen->key_stack->t_osc[k] < r/2);
-            // sine wave
             Sint16 sine = 100 * (sin(6.28/r * gen->key_stack->t_osc[k])+1);
-            // noise
             Sint16 noise = rand() % 400;
 
             double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
@@ -447,8 +443,11 @@ static void saw_wave(Gen *gen, Sint16 *stream, size_t stream_len) {
         stream[i] *= (1.0f - gen->lfo[i] * gen->lfo_vol_influence);
     if (gen->do_print)
         print_sample(stream, stream_len);
-    for (size_t i = 0; i < stream_len; i++)
+    for (size_t i = 0; i < stream_len; i++) {
         stream[i] *= gen->volume;
+        if (stream[i] < 0)
+            stream[i] = 32767;
+    }
 
     for (size_t i = 0; i < stream_len; i++) {
         gen->prev_sample[i] = gen->curr_sample[i];
@@ -510,7 +509,7 @@ static void slider(SDL_Renderer *renderer, int id,
         SDL_RenderFillRect(renderer, &rect);
 
         int x, y;
-        Sint16 buttons = SDL_GetMouseState(&x, &y);
+        int buttons = SDL_GetMouseState(&x, &y);
 
         // TODO: the grip should maintain the initial offset between its position and mouse_x
 
@@ -615,7 +614,7 @@ int main(int argc, char **argv) {
 
     SDL_PauseAudio(0);
 
-    Uint32 start_time = SDL_GetTicks();
+    int start_time = SDL_GetTicks();
 
     bool quit = false;
     while (!quit) {
@@ -672,11 +671,8 @@ int main(int argc, char **argv) {
 
         // TODOO: automatic layouting of the widgets based on the window size
 
-        // slider(renderer, SLIDER_FREQ, 100.0f, 100.0f, 500.0f, &gen.period, 10.0f, 1000.0f);
         slider(renderer, SLIDER_VOLUME, 100.0f, 100.0f, 500.0f, &gen.volume, 1.0f, 50.0f, LIGHT_RED);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f, LIGHT_GREEN);
-        // slider(renderer, SLIDER_RC, 100.0f, 250.0f, 500.0f, &gen.rc, 0.0f, 100.0f, RED);
-        // slider(renderer, SLIDER_DT, 100.0f, 300.0f, 500.0f, &gen.dt, 0.0f, 10.0f, YELLOW);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f, BLUE);
         slider(renderer, SLIDER_MIX_SINE, 100.0f, 350.0f, 500.0f, &gen.mix_sine, 0.0f, 1.0f, LIGHT_BLUE);
 
