@@ -6,8 +6,11 @@
 
 #include <SDL.h>
 
-#define SAMPLE_RATE 512000
-#define NUM_SAMPLES 4096
+// #define SAMPLE_RATE 512000
+// #define NUM_SAMPLES 4096
+#define SAMPLE_RATE 44100
+#define NUM_SAMPLES 512
+
 #define TARGET_FPS 120
 #define BACKGROUND_COLOR 0x121212FF
 #define EPSILON 0.000000001
@@ -72,7 +75,7 @@ const double NOTES[18] = {
     440, 466.16, 493.88, 523.25, 554.37, 587.33, 622.25, 659.26, 698.46,
 };
 
-#define MAX_HELD_KEYS 10  // Define a reasonable limit for held keys
+#define MAX_HELD_KEYS 10 
 
 typedef struct {
     int held_keys[MAX_HELD_KEYS];
@@ -81,7 +84,7 @@ typedef struct {
 } KeyStack;
 
 void init_key_stack(KeyStack *stack) {
-    stack->top = -1;  // Initialize with an empty stack
+    stack->top = -1;  
 }
 
 void push_key(KeyStack *stack, int key_id) {
@@ -145,8 +148,8 @@ typedef struct {
     double decay_time;
     double sustain_level;
     double release_time;
-    double amplitude;    // Current envelope value
-    size_t position;    // Current position in the envelope
+    double amplitude;
+    size_t position;
 } Envelope;
 
 void init_envelope(Envelope *env, float attack, float decay, float sustain, float release) {
@@ -161,10 +164,8 @@ void init_envelope(Envelope *env, float attack, float decay, float sustain, floa
 
 
 typedef struct {
-    // These are "public" user customizable fields.
-    // TODOOO: period should be probably in hertz
-    double period;           // the duration of the period (in samples)
-    double volume;           // the volume of the samples (between 0.0 and 1.0)
+    double period;
+    double volume;
     double filter;
     int octave;
     int note;
@@ -180,8 +181,7 @@ typedef struct {
     double lfo_rate;
     double mix_noise;
     double mix_sine;
-    double rc;
-    double dt;
+    double hp_cutoff;
 
     int initialized;
     Uint64 t_lfo;        
@@ -223,11 +223,9 @@ float do_envelope(Gen *gen, int mod_env) {
     size_t attack_samples = env->attack_time * SAMPLE_RATE / 1000.0;
     size_t decay_samples = env->decay_time * SAMPLE_RATE / 1000.0;
     size_t release_samples = env->release_time * SAMPLE_RATE / 1000.0;
-    // printf("%d: %f\n", env->state, env->amplitude);
 
     switch (env->state) {
         case REATTACKING:
-            // gen->bg_color = 0x999999FF;
             env->amplitude = env->final_amp_from_prev_state * (1-env->position/1000);
             env->position++;
             if (env->amplitude <= 0 + EPSILON) {
@@ -237,7 +235,6 @@ float do_envelope(Gen *gen, int mod_env) {
             }
             break;
         case ATTACK:
-            // gen->bg_color = 0x990000FF;
             env->amplitude = lerpf(env->final_amp_from_prev_state, 1.0f, (float)env->position/attack_samples);
             env->position++;
             if (env->amplitude == 1) {
@@ -253,7 +250,6 @@ float do_envelope(Gen *gen, int mod_env) {
             break;
 
         case DECAY:
-            // gen->bg_color = 0x997700FF;
             env->amplitude = lerpf(1.0f, env->sustain_level, (float)env->position/decay_samples);
             env->position++;
             if (env->amplitude <= env->sustain_level) {
@@ -268,7 +264,6 @@ float do_envelope(Gen *gen, int mod_env) {
             break;
 
         case SUSTAIN:
-            // gen->bg_color = 0x007799FF;
             if (!keys_pressed) {
                 env->state = RELEASE;
                 store_amp(env);
@@ -277,7 +272,6 @@ float do_envelope(Gen *gen, int mod_env) {
             break;
 
         case RELEASE:
-            // gen->bg_color = 0x227777FF;
             env->amplitude = lerpf(env->final_amp_from_prev_state, 0.0f, (float)env->position/release_samples);
             if (fabs(env->amplitude) > 1) {
                 env->amplitude = 0;
@@ -295,9 +289,8 @@ float do_envelope(Gen *gen, int mod_env) {
             break;
 
         case IDLE:
-            // gen->bg_color = BACKGROUND_COLOR;
             env->amplitude = 0.0f;
-            if (keys_pressed) { // Key press moves to attack phase
+            if (keys_pressed) {
                 env->state = ATTACK;
                 store_amp(env);
                 env->position = 0;
@@ -320,18 +313,22 @@ static inline double ilerpf(double a, double b, double v) {
 }
 
 void high_pass(Gen *gen, Sint16 *stream, size_t stream_len) {
-    Sint16 *filtered = malloc(stream_len*sizeof(filtered));
-    double a = gen->rc / (gen->rc + gen->dt);
+    Sint16 *filtered = malloc(stream_len*sizeof(*filtered));
+    double t = 1/(2.0*M_PI * gen->hp_cutoff);
+    double T = 1.0/(double)SAMPLE_RATE;
+    double a = t / (t + T);
     filtered[0] = stream[0];
-    for (int i = 1; i < stream_len; i++)
-        filtered[i] = a*filtered[i-1] + a*(stream[i]-stream[i-1]);
+    for (int i = 1; i < stream_len; i++) {
+        double temp = a*filtered[i-1] + a*(stream[i]-stream[i-1]);
+        filtered[i] = temp;
+    }
     for (int i = 0; i < stream_len; i++)
         stream[i] = filtered[i];
     free(filtered);
 }
 
 void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
-    Sint16 *filtered = malloc(stream_len*sizeof(filtered));
+    Sint16 *filtered = malloc(stream_len*sizeof(*filtered));
     for (int i = 0; i < stream_len; i++) {
         int K = gen->filter;
         int window_size = K - K * gen->modenv_filter_influence * do_envelope(gen, 1); 
@@ -345,17 +342,17 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
 
         // Handle overlap from previous chunk
         for (int j = start_index; j < 0 && j + stream_len >= 0; j++) {
-            sum += gen->prev_sample[stream_len + j];  // Add from the buffer of the previous chunk
+            sum += gen->prev_sample[stream_len + j];
             count++;
         }
 
         // Process current chunk normally
         for (int j = (start_index >= 0 ? start_index : 0); j <= i; j++) {
-            sum += stream[j];  // Accumulate using long long
+            sum += stream[j];
             count++;
         }
 
-        filtered[i] = (double)sum / count;  // Calculate the average as a double
+        filtered[i] = (double)sum / count; 
     }
     for (int i = 0; i < stream_len; i++)
         stream[i] = filtered[i];
@@ -370,6 +367,7 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         sample[i] = 0;
     for (size_t k=0; k < num_held_keys; k++) {
         period = get_period(gen, k);
+        // TODO: each voice needs its own envelope
         for (size_t i=0; i < stream_len; i++) {
             r = period * powf(2, -powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
             Sint16 saw = 200 * -1/r * ((double)gen->key_stack->t_osc[k] - r);
@@ -400,7 +398,6 @@ static void get_lfo(Gen *gen, size_t stream_len) {
         else
             val = 2.0f - 2.0f/(double)r * gen->t_lfo;
         gen->lfo[i] = val;
-        // printf("%f\n", val);
         gen->t_lfo++;
         if (gen->t_lfo >= r) {
             gen->t_lfo = 0;
@@ -539,8 +536,6 @@ typedef enum {
     SLIDER_FREQ = 0,
     SLIDER_VOLUME,
     SLIDER_FILTER,
-    SLIDER_RC,
-    SLIDER_DT,
     SLIDER_SHAPE,
     SLIDER_MIX_SINE,
     SLIDER_ATTACK,
@@ -557,6 +552,7 @@ typedef enum {
     SLIDER_MODDECAY,
     SLIDER_MODSUSTAIN,
     SLIDER_MODRELEASE,
+    SLIDER_HP_CUTOFF,
 } Slider;
 
 int main(int argc, char **argv) {
@@ -596,6 +592,7 @@ int main(int argc, char **argv) {
         .key_stack = &key_stack,
         .t_lfo = 0,
         .do_print = argc>1,
+        .hp_cutoff = 0.1,
     };
 
     SDL_AudioSpec desired = {
@@ -641,8 +638,6 @@ int main(int argc, char **argv) {
                             gen.octave = gen.octave + 1;
                             break;
                     }
-                    // gen.note = current_key(&key_stack);
-                    // play_note(&gen);
                     break;
                 case SDL_KEYUP:
                     for (int i = 0; i < NUM_KEYS; i++) {
@@ -652,8 +647,6 @@ int main(int argc, char **argv) {
                             if (is_empty(&key_stack)) {
                                 gen.keys_pressed = 0;
                             } else {
-                                // gen.note = current_key(&key_stack);
-                                // play_note(&gen);
                                 re_attack(&gen);
                             }
                         }
@@ -669,7 +662,7 @@ int main(int argc, char **argv) {
         SDL_SetRenderDrawColor(renderer, HEXCOLOR(gen.bg_color));
         SDL_RenderClear(renderer);
 
-        // TODOO: automatic layouting of the widgets based on the window size
+        // TODO: automate layout of the widgets based on the window size
 
         slider(renderer, SLIDER_VOLUME, 100.0f, 100.0f, 500.0f, &gen.volume, 1.0f, 50.0f, LIGHT_RED);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f, LIGHT_GREEN);
@@ -694,6 +687,8 @@ int main(int argc, char **argv) {
         slider(renderer, SLIDER_MODDECAY, 700.0f, 550.0f, 500.0f, &gen.mod_env.decay_time, 10.0f, 10000.0f, MAGENTA);
         slider(renderer, SLIDER_MODSUSTAIN, 700.0f, 600.0f, 500.0f, &gen.mod_env.sustain_level, 0.0f, 1.0f, GREEN);
         slider(renderer, SLIDER_MODRELEASE, 700.0f, 650.0f, 500.0f, &gen.mod_env.release_time, 10.0f, 10000.0f, LIGHT_BLUE);
+
+        // slider(renderer, SLIDER_HP_CUTOFF, 700.0f, 750.0f, 500.0f, &gen.hp_cutoff, 0.0f, 10.0f, RED);
 
         SDL_RenderPresent(renderer);
         while (1) {
