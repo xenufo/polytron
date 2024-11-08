@@ -38,19 +38,7 @@ static inline double lerpf(double a, double b, double t) {
 double freq_to_period(double f) {
     return SAMPLE_RATE / f;
 }
-double note_and_octave_to_freq(double base_freq, int octave) {
-    double freq = base_freq;
-    if (octave > 0) {
-        for (int i = 0; i < octave; i++) {
-            freq *= 2;
-        }
-    } else {
-        for (int i = 0; i < -octave; i++) {
-            freq /= 2;
-        }
-    }
-    return freq;
-}
+
 
 typedef struct {
     int key_id;
@@ -77,6 +65,7 @@ const KeyNote NOTE_FROM_KEY[] = {
     {SDLK_SEMICOLON, 16},
     {SDLK_QUOTE, 17},
 };
+const int NUM_KEYS = sizeof(NOTE_FROM_KEY)/sizeof(KeyNote);
 
 const double NOTES[18] = {
     261.63, 277.18, 293.66, 311.13, 329.63, 349.23, 369.99, 392, 415.3, 
@@ -87,6 +76,7 @@ const double NOTES[18] = {
 
 typedef struct {
     int held_keys[MAX_HELD_KEYS];
+    int t_osc[MAX_HELD_KEYS];
     int top;
 } KeyStack;
 
@@ -96,12 +86,12 @@ void init_key_stack(KeyStack *stack) {
 
 void push_key(KeyStack *stack, int key_id) {
     if (stack->top < MAX_HELD_KEYS - 1) {
-        stack->held_keys[++stack->top] = key_id;  // Push key to the top of the stack
+        stack->held_keys[++stack->top] = key_id;
+        stack->t_osc[stack->top] = 0;
     }
 }
 
 void pop_key(KeyStack *stack, int key_id) {
-    // Search for the key in the stack
     int i;
     for (i = 0; i <= stack->top; i++) {
         if (stack->held_keys[i] == key_id) {
@@ -113,16 +103,26 @@ void pop_key(KeyStack *stack, int key_id) {
         // Shift all keys above the popped one down
         for (int j = i; j < stack->top; j++) {
             stack->held_keys[j] = stack->held_keys[j + 1];
+            stack->t_osc[j] = stack->t_osc[j + 1];
         }
-        stack->top--;  // Reduce the stack size
+        stack->top--;
     }
 }
 
 int current_key(KeyStack *stack) {
     if (stack->top >= 0) {
-        return stack->held_keys[stack->top];  // Return the key at the top of the stack
+        return stack->held_keys[stack->top];
     }
-    return -1;  // Return -1 if the stack is empty (no key is being held)
+    return -1;
+}
+
+bool key_in_key_stack(KeyStack *stack, int key_id) {
+    for (int i = 0; i <= stack->top; i++) {
+        if (stack->held_keys[i] == key_id) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int is_empty(KeyStack *stack) {
@@ -183,16 +183,21 @@ typedef struct {
     double rc;
     double dt;
 
-    // These fields are "private" and should be simply zero initialized and left alone
-    int initialized;       // indicates whether the generator was already initialized
-    Uint64 t_osc;         
+    int initialized;
     Uint64 t_lfo;        
     Sint16 *prev_sample;
     Sint16 *curr_sample;
     double *mod_envelope;
+    KeyStack *key_stack;
     double *lfo;
     bool do_print;
 } Gen;
+
+double get_period(Gen *gen, int key_stack_idx) {
+    int note = gen->key_stack->held_keys[key_stack_idx];
+    double freq = 440.0 * pow(2.0, gen->octave + (note-9)/12.0);
+    return freq_to_period(freq);
+}
 
 
 void store_amp(Envelope *env) {
@@ -359,26 +364,31 @@ void filter(Gen *gen, Sint16 *stream, size_t stream_len) {
 
 static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
     double r;
-    double k = 1;
-    for (size_t i=0; i < stream_len; i++) {
-        // r = 1.0f/(1.0f/gen->period + logf(1+expf(gen->lfo_pitch_influence)*2*(gen->lfo[i]-0.5f)));
-        r = gen->period * powf(2, -k *powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
-        // saw wave
-        Sint16 saw = 200 * -1/r * ((double)gen->t_osc - r);
-        // // square wave
-        Sint16 square = 200 * ((double)gen->t_osc < r/2);
-        // sine wave
-        Sint16 sine = 100 * (sin(6.28/r * gen->t_osc)+1);
-        // noise
-        Sint16 noise = rand() % 400;
+    double period;
+    int num_held_keys = gen->key_stack->top+1;
+    for (size_t i=0; i < stream_len; i++) 
+        sample[i] = 0;
+    for (size_t k=0; k < num_held_keys; k++) {
+        period = get_period(gen, k);
+        for (size_t i=0; i < stream_len; i++) {
+            r = period * powf(2, -powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
+            // saw wave
+            Sint16 saw = 200 * -1/r * ((double)gen->key_stack->t_osc[k] - r);
+            // square wave
+            Sint16 square = 200 * ((double)gen->key_stack->t_osc[k] < r/2);
+            // sine wave
+            Sint16 sine = 100 * (sin(6.28/r * gen->key_stack->t_osc[k])+1);
+            // noise
+            Sint16 noise = rand() % 400;
 
-        double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
-        Sint16 wave = lerpf(saw, square, shape);
-        wave = lerpf(wave, sine, gen->mix_sine);
-        sample[i] = lerpf(wave, noise, gen->mix_noise);
-        gen->t_osc++;
-        if (gen->t_osc > r) {
-            gen->t_osc = 0;
+            double shape = gen->shape + (1.0f-gen->shape) * gen->modenv_shape_influence * gen->mod_envelope[i];
+            Sint16 wave = lerpf(saw, square, shape);
+            wave = lerpf(wave, sine, gen->mix_sine);
+            sample[i] += lerpf(wave, noise, gen->mix_noise);
+            gen->key_stack->t_osc[k]++;
+            if (gen->key_stack->t_osc[k] > r) {
+                gen->key_stack->t_osc[k] = 0;
+            }
         }
     }
 }
@@ -449,12 +459,6 @@ static void saw_wave_callback(void *userdata, Uint8 *stream, int len)
 {
     assert(len % 2 == 0);
     saw_wave(userdata, (Sint16*)stream, len / 2);
-}
-
-void play_note(Gen *gen) {
-    double freq = 440.0 * pow(2.0, gen->octave + (gen->note-9)/12.0);
-    // gen->period = freq_to_period(note_and_octave_to_freq(NOTES[gen->note], gen->octave));
-    gen->period = freq_to_period(freq);
 }
 
 #define HEXCOLOR(code) \
@@ -590,7 +594,7 @@ int main(int argc, char **argv) {
         .env = env,
         .mod_env = mod_env,
         .bg_color = BACKGROUND_COLOR,
-        .t_osc = 0,
+        .key_stack = &key_stack,
         .t_lfo = 0,
         .do_print = argc>1,
     };
@@ -617,16 +621,13 @@ int main(int argc, char **argv) {
     while (!quit) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            // printf("%d\n", gen.keys_pressed);
-            // printf("%f\n", env.attack_time);
             int k = event.key.keysym.sym;
             switch(event.type) {
                 case SDL_KEYDOWN:
-                    // printf("%d\n", k);
-                    for (int i = 0; i < sizeof(NOTE_FROM_KEY)/sizeof(KeyNote); i++) {
+                    for (int i = 0; i < NUM_KEYS; i++) {
                         if (NOTE_FROM_KEY[i].key_id == k) {
                             int note = NOTE_FROM_KEY[i].note_idx;
-                            if (current_key(&key_stack) != note) {
+                            if (!key_in_key_stack(&key_stack, note)) {
                                 push_key(&key_stack, note);
                                 gen.keys_pressed = 1;
                                 re_attack(&gen);
@@ -641,19 +642,19 @@ int main(int argc, char **argv) {
                             gen.octave = gen.octave + 1;
                             break;
                     }
-                    gen.note = current_key(&key_stack);
-                    play_note(&gen);
+                    // gen.note = current_key(&key_stack);
+                    // play_note(&gen);
                     break;
                 case SDL_KEYUP:
-                    for (int i = 0; i < sizeof(NOTE_FROM_KEY)/sizeof(KeyNote); i++) {
+                    for (int i = 0; i < NUM_KEYS; i++) {
                         if (NOTE_FROM_KEY[i].key_id == k) {
                             int note = NOTE_FROM_KEY[i].note_idx;
                             pop_key(&key_stack, note);
                             if (is_empty(&key_stack)) {
                                 gen.keys_pressed = 0;
                             } else {
-                                gen.note = current_key(&key_stack);
-                                play_note(&gen);
+                                // gen.note = current_key(&key_stack);
+                                // play_note(&gen);
                                 re_attack(&gen);
                             }
                         }
