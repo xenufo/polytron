@@ -1,2 +1,2 @@
 #!/bin/sh
-./monotron -o | ./plot.py
+./Polytron -o | ./plot.py

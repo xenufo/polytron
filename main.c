@@ -6,10 +6,10 @@
 
 #include <SDL.h>
 
-// #define SAMPLE_RATE 512000
-// #define NUM_SAMPLES 4096
-#define SAMPLE_RATE 44100
-#define NUM_SAMPLES 512
+#define SAMPLE_RATE 512000
+#define NUM_SAMPLES 4096
+// #define SAMPLE_RATE 44100
+// #define NUM_SAMPLES 512
 
 #define TARGET_FPS 120
 #define BACKGROUND_COLOR 0x121212FF
