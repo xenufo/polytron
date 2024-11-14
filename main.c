@@ -369,7 +369,7 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
         period = get_period(gen, k);
         // TODO: each voice needs its own envelope
         for (size_t i=0; i < stream_len; i++) {
-            r = period * powf(2, -powf(gen->lfo_pitch_influence,2)*(gen->lfo[i]-0.5f));
+            r = period * pow(2.0, -pow(gen->lfo_pitch_influence,2.0)*(gen->lfo[i]-0.5));
             Sint16 saw = 200 * -1/r * ((double)gen->key_stack->t_osc[k] - r);
             Sint16 square = 200 * ((double)gen->key_stack->t_osc[k] < r/2);
             Sint16 sine = 100 * (sin(6.28/r * gen->key_stack->t_osc[k])+1);
@@ -388,7 +388,7 @@ static void get_sample(Gen *gen, Sint16 *sample, size_t stream_len) {
 }
 
 static void get_lfo(Gen *gen, size_t stream_len) {
-    int r = expf(-9*gen->lfo_rate) * 50 * (1 + SAMPLE_RATE * (1.0-gen->lfo_rate));
+    int r = exp(-9*gen->lfo_rate) * 50 * (1 + 512000 * (1.0-gen->lfo_rate));
     for (size_t i=0; i < stream_len; i++) {
         // triangle wave
         double val;
@@ -664,7 +664,7 @@ int main(int argc, char **argv) {
 
         // TODO: automate layout of the widgets based on the window size
 
-        slider(renderer, SLIDER_VOLUME, 100.0f, 100.0f, 500.0f, &gen.volume, 1.0f, 50.0f, LIGHT_RED);
+        slider(renderer, SLIDER_VOLUME, 100.0f, 100.0f, 500.0f, &gen.volume, 1.0f, 200.0f, LIGHT_RED);
         slider(renderer, SLIDER_FILTER, 100.0f, 300.0f, 500.0f, &gen.filter, 0.0f, 200.0f, LIGHT_GREEN);
         slider(renderer, SLIDER_SHAPE, 100.0f, 400.0f, 500.0f, &gen.shape, 0.0f, 1.0f, BLUE);
         slider(renderer, SLIDER_MIX_SINE, 100.0f, 350.0f, 500.0f, &gen.mix_sine, 0.0f, 1.0f, LIGHT_BLUE);
